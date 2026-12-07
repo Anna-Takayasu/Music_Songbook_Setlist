@@ -235,43 +235,56 @@ def render():
                 base_indices=[]
                 for entry in base_history['sets'][si].get('songs', []):
                     idx=resolve_historical_song(entry,songs)
-                    if idx is not None and idx not in base_indices:
+                    if idx is not None:
                         base_indices.append(idx)
             else:
                 base_indices=[]
-            # Old setlist order is a fixed template; do not reshuffle untouched slots.
+            # Strict template mode. A previous setlist is an ordered, immutable
+            # reference; every untouched position is preserved during generation.
             decisions=[]
             specific_replacements={}
+            if base_history and si < len(base_history.get('sets', [])):
+                old_entries=base_history['sets'][si].get('songs', [])
+                missing=[entry.get('title', '(unnamed)') for entry in old_entries
+                         if resolve_historical_song(entry, songs) is None]
+                if missing:
+                    st.error('Some songs in this historical set cannot be matched to the current repertoire: '
+                             + ', '.join(missing) + '. Add or rename these songs before regenerating; '
+                             'the app will not silently change the original running order.')
+            else:
+                missing=[]
+            if base_choice != 'Start fresh' and not base_indices:
+                st.warning('The selected base has no matching songs for this set. '
+                           'Generation is disabled to avoid creating an unrelated random setlist.')
             if base_indices:
-                st.write('**Previous order — change only the songs you want to replace**')
-                st.caption('Keep is the default. Replace fills the same position; Drop removes that slot without replacement.')
-                import pandas as pd
-                base_id=f"base_decisions_{si}_{base_choice}"
-                rows=[{'Position':pos+1, 'Song':songs[idx]['title'], 'Action':'Keep'}
-                      for pos,idx in enumerate(base_indices)]
-                base_grid=st.data_editor(pd.DataFrame(rows),key=base_id,hide_index=True,
-                    disabled=['Position','Song'],use_container_width=True,
-                    column_config={'Action':st.column_config.SelectboxColumn(
-                        'Action',options=['Keep','Replace','Drop'],required=True)})
-                decisions=[str(row.get('Action') or 'Keep') for row in base_grid.to_dict('records')]
-                for pos, action in enumerate(decisions):
-                    if action != 'Replace':
-                        continue
-                    candidates=[j for j in range(len(songs)) if j not in base_indices or j==base_indices[pos]]
-                    # No selection means auto-pick a replacement with similar duration.
-                    selection=st.selectbox(
-                        f'Replace #{pos+1}: {songs[base_indices[pos]]["title"]} with',
-                        options=[None]+candidates,
-                        format_func=lambda j:'Automatic (similar duration)' if j is None else songs[j]['title'],
-                        key=f'specific_replacement_{si}_{base_choice}_{pos}')
-                    if selection is not None:
-                        specific_replacements[pos]=selection
+                st.write('**Fixed previous running order — Keep retains its exact position**')
+                st.caption('Only choose Replace for a slot you want to change. '
+                           'Drop removes that slot. No other songs are reordered.')
+                source_id=(base_history.get('id') or base_choice) if base_history else base_choice
+                for pos, idx in enumerate(base_indices):
+                    c1,c2=st.columns([3,2])
+                    c1.write(f'**{pos+1}. {songs[idx]["title"]}**')
+                    action=c2.selectbox('Action', ['Keep','Replace','Drop'],
+                        key=f'fixed_action_{source_id}_{si}_{pos}_{songs[idx].get("id",idx)}',
+                        label_visibility='collapsed')
+                    decisions.append(action)
+                    if action == 'Replace':
+                        candidates=[j for j in range(len(songs)) if j not in base_indices]
+                        selection=st.selectbox(
+                            f'Replacement for #{pos+1} ({songs[idx]["title"]})',
+                            options=[None]+candidates,
+                            format_func=lambda j:'Automatic (similar duration)' if j is None else songs[j]['title'],
+                            key=f'fixed_replacement_{source_id}_{si}_{pos}')
+                        if selection is not None:
+                            specific_replacements[pos]=selection
             must_include=st.multiselect('Must include in this set (also works without a base)',
                 options=list(range(len(songs))),format_func=lambda i:songs[i]['title'],
                 key=f'must_include_{si}',help='If starting from a previous set, new must-includes fill replacement slots before being appended.')
             if must_include:
                 st.caption('Must include: '+', '.join(songs[i]['title'] for i in must_include))
-            if st.button('🎲 Generate / update draft',key=f'generate{si}'):
+            base_blocked=(base_choice != 'Start fresh' and not base_indices) or bool(missing)
+            if st.button('🔒 Update draft — preserve base order' if base_indices else '🎲 Generate new draft',
+                         key=f'generate{si}', disabled=base_blocked):
                 used=[k for other in st.session_state.sets[:si] for k in other['songs']]
                 if base_indices:
                     generated,warnings=preserve_previous_order(
@@ -283,6 +296,16 @@ def render():
                         songs,plan['duration'],plan['buffer'],plan['covers'],plan['start'],plan['end'],
                         used=used,eligible=eligible,required=must_include,
                         min_bluegrass_fraction=min_bluegrass/100)
+                if base_indices:
+                    # Verify every kept song remains present in the same relative
+                    # order; never present a random set as a preserved template.
+                    kept=[idx for idx,action in zip(base_indices,decisions) if action=='Keep']
+                    kept_set=set(kept)
+                    preserved=[idx for idx in generated if idx in kept_set]
+                    if preserved != kept:
+                        st.error('Order verification failed. The old draft was left unchanged. '
+                                 'Please check for duplicate songs across sets.')
+                        st.stop()
                 plan['songs']=generated
                 st.session_state[f'planning_warnings_{si}']=warnings
                 changed();st.rerun()

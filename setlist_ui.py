@@ -339,6 +339,7 @@ def render():
                 if st.button('Add to this set',key=f'add{si}'):
                     plan['songs'].append(selected);changed();st.rerun()
     st.subheader('4 · Export setlist / order the Songbook')
+    st.caption('Setlist print version: 2026-12-07 · optional numbering enabled')
     all_indices=[i for plan in st.session_state.sets for i in plan['songs']]
     st.caption('Word Songbook export follows the exact set order above. A song played twice is included twice. Songs not on the setlist are omitted.')
     if all_indices:
@@ -353,7 +354,7 @@ def render():
                                   help='For example Christmas or Wedding. Christmas is always red when tagged.')
         printable=export_setlist_word(songs, st.session_state.sets, concert_title, include_times,
                                       event_tags=event_tags, show_numbers=show_numbers)
-        st.download_button('🖨️ Download printable setlist (Word · Arial 18 pt · one set per page)', printable, file_name='Setlist_printable.docx',mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+        st.download_button('🖨️ Download printable setlist (Word · numbered or unnumbered)', printable, file_name=('Setlist_numbered.docx' if show_numbers else 'Setlist_without_numbers.docx'),mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
         out=io.BytesIO();export_docx([songs[i] for i in all_indices],heading='SETLIST SONGBOOK') .save(out)
         st.download_button('📄 Export Songbook in setlist order',out.getvalue(),file_name='Setlist_ordered_songbook.docx')
         rows=[]

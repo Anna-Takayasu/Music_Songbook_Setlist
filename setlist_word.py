@@ -78,7 +78,7 @@ def export_setlist_word(
     normal = doc.styles["Normal"]
     normal.font.name = "Arial"
     normal.font.size = Pt(18)
-    normal.paragraph_format.space_after = Pt(8)
+    normal.paragraph_format.space_after = Pt(3)
 
     # --------------------------------------------------------
     # Each set
@@ -197,51 +197,41 @@ def export_setlist_word(
         # Total duration for this set
         # ----------------------------------------------------
 
-        try:
-            buffer_seconds = max(
-                0,
-                int(plan.get("buffer", 0) or 0)
-            )
-        except (TypeError, ValueError):
-            buffer_seconds = 0
-
-        # Buffer only between songs, not after the last song.
+      
+        # Total duration for this set
+        buffer_seconds = max(0, int(plan.get("buffer", 0) or 0))
         transitions = max(0, written - 1)
 
         total_with_buffer = (
-            music_seconds + transitions * buffer_seconds
+            music_seconds + buffer_seconds * transitions
         )
 
-        # Total music duration
+        # Keep both total lines together
         p = doc.add_paragraph()
-        p.paragraph_format.space_before = Pt(14)
-        p.paragraph_format.space_after = Pt(4)
+        p.paragraph_format.space_before = Pt(8)
+        p.paragraph_format.space_after = Pt(2)
         p.paragraph_format.keep_with_next = True
 
         r = p.add_run(
-            f"Total music duration: "
-            f"{hours_minutes(music_seconds)}"
+            f"Total music duration: {hours_minutes(music_seconds)}"
         )
-
         r.bold = True
         r.font.name = "Arial"
-        r.font.size = Pt(13)
+        r.font.size = Pt(12)
         r.font.color.rgb = BLACK
 
-        # Total including buffers
         p = doc.add_paragraph()
-        p.paragraph_format.space_after = Pt(4)
+        p.paragraph_format.space_after = Pt(0)
 
         r = p.add_run(
-            f"Total including buffer "
-            f"({buffer_seconds} sec): "
+            f"Total including buffer ({buffer_seconds} sec): "
             f"{hours_minutes(total_with_buffer)}"
         )
-
         r.bold = True
         r.font.name = "Arial"
-        r.font.size = Pt(13)
+        r.font.size = Pt(12)
         r.font.color.rgb = BLACK
+
 
     # --------------------------------------------------------
     # Save Word document

@@ -25,7 +25,7 @@ def song_text_color(song, event_tags=None):
 
 
 def export_setlist_word(songs, sets, concert_title='Setlist', show_duration=False,
-                        event_tags=None, show_legend=True):
+                        event_tags=None, show_legend=True, show_numbers=True):
     doc = Document()
     section = doc.sections[0]
     section.top_margin = Inches(0.65)
@@ -70,7 +70,8 @@ def export_setlist_word(songs, sets, concert_title='Setlist', show_duration=Fals
                 continue
             song = songs[idx]
             written += 1
-            name = f"{written}. {song.get('title', 'Untitled')}"
+            title = song.get('title', 'Untitled')
+            name = f'{written}. {title}' if show_numbers else str(title)
             if show_duration and song.get('duration_seconds'):
                 t = int(song['duration_seconds'])
                 name += f'  ({t//60}:{t%60:02d})'

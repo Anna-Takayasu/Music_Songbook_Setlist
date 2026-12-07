@@ -344,6 +344,7 @@ def render():
     if all_indices:
         concert_title=st.text_input('Concert / event title for printed setlist',value='Setlist',key='concert_title_word')
         include_times=st.checkbox('Include song durations in printed setlist',value=False,key='show_duration_word')
+        show_numbers=st.checkbox('Show song order numbers in printed setlist',value=True,key='show_numbers_word',help='Uncheck for an unnumbered setlist, easier to reorder by hand after printing.')
         st.caption('Word colors: Original = black, Cover = green, Christmas/event = red (event tag takes priority).')
         available_event_tags=sorted({str(tag) for song in songs for tag in song.get('occasions',[]) if tag},key=str.casefold)
         default_event_tags=[tag for tag in available_event_tags if tag.casefold()=='christmas']
@@ -351,7 +352,7 @@ def render():
                                   default=default_event_tags,key='setlist_print_event_tags',
                                   help='For example Christmas or Wedding. Christmas is always red when tagged.')
         printable=export_setlist_word(songs, st.session_state.sets, concert_title, include_times,
-                                      event_tags=event_tags)
+                                      event_tags=event_tags, show_numbers=show_numbers)
         st.download_button('🖨️ Download printable setlist (Word · Arial 18 pt · one set per page)', printable, file_name='Setlist_printable.docx',mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
         out=io.BytesIO();export_docx([songs[i] for i in all_indices],heading='SETLIST SONGBOOK') .save(out)
         st.download_button('📄 Export Songbook in setlist order',out.getvalue(),file_name='Setlist_ordered_songbook.docx')

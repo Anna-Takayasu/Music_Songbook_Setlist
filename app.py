@@ -41,6 +41,13 @@ def install(data, *, version=None, identity=None):
     data = normalize(data)
     for k in FIELDS:
         st.session_state[k] = deepcopy(data[k])
+    # Reject stale numeric references when importing an independently
+    # generated workspace. Historical snapshots have their own song IDs.
+    count = len(st.session_state.songs)
+    for plan in st.session_state.sets:
+        if isinstance(plan, dict):
+            plan['songs'] = [idx for idx in plan.get('songs', [])
+                             if isinstance(idx, int) and 0 <= idx < count]
     st.session_state.workspace_name = data.get('workspace_name', 'My Band')
     st.session_state.edit = -1
     st.session_state.saved_version = version
@@ -351,7 +358,14 @@ def song_editor(i):
         changed();st.rerun()
     with c3.popover('Delete song'):
         if st.button('Confirm delete',key=f'delete{i}'):
-            st.session_state.songs.pop(i);st.session_state.edit=-1
+            # Current draft sets use numeric song positions. Remove the
+            # deleted song and shift positions above it to avoid wrong titles.
+            for plan in st.session_state.sets:
+                plan['songs'] = [idx - 1 if idx > i else idx
+                                 for idx in plan.get('songs', [])
+                                 if isinstance(idx, int) and idx != i]
+            st.session_state.songs.pop(i)
+            st.session_state.edit=-1
             changed();st.rerun()
 
 

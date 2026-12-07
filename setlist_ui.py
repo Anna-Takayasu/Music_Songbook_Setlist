@@ -1,4 +1,6 @@
 import io, json, csv
+from datetime import date
+from uuid import uuid4
 import streamlit as st
 from setlist_engine import generate_set,calculate,clock,seconds
 from songbook import export_docx
@@ -6,10 +8,120 @@ from setlist_word import export_setlist_word
 
 MOODS=['Calm','Gentle','Medium','Energetic','High energy']
 
+
+def changed():
+    st.session_state.dirty = True
+
+
+def history_snapshots(songs, sets):
+    # Historical setlists are immutable snapshots using stable song identity.
+    result=[]
+    for plan in sets:
+        entries=[]
+        for idx in plan.get('songs', []):
+            if isinstance(idx, int) and 0 <= idx < len(songs):
+                s=songs[idx]
+                entries.append({'song_id': s.get('id', ''),
+                                'title': s.get('title', ''),
+                                'duration_seconds': seconds(s),
+                                'origin': s.get('origin', 'Unspecified'),
+                                'vocalist': s.get('vocalist', '')})
+        result.append({'name': plan.get('name', 'Set'), 'songs': entries,
+                       'duration': plan.get('duration', 40),
+                       'buffer': plan.get('buffer', 20),
+                       'covers': plan.get('covers', 2),
+                       'start': plan.get('start', 'Energetic'),
+                       'end': plan.get('end', 'Energetic')})
+    return result
+
+
+def resolve_historical_song(entry, songs):
+    # Prefer ID, then unique normalized title. Never guess ambiguous matches.
+    sid=entry.get('song_id')
+    matches=[i for i,s in enumerate(songs) if sid and s.get('id')==sid]
+    if len(matches)==1:
+        return matches[0]
+    title=entry.get('title','').strip().casefold()
+    matches=[i for i,s in enumerate(songs)
+             if title and s.get('title','').strip().casefold()==title]
+    return matches[0] if len(matches)==1 else None
+
+
+def history_panel(songs):
+    st.subheader('5 · Setlist history')
+    history=st.session_state.setdefault('setlist_history', [])
+    with st.expander('Save this concert to history', expanded=False):
+        title=st.text_input('Concert title', key='history_title')
+        performed=st.date_input('Concert date', value=date.today(), key='history_date')
+        venue=st.text_input('Venue (optional)',key='history_venue')
+        notes=st.text_area('Notes (optional)', key='history_notes',height=65)
+        if st.button('Save concert snapshot', type='primary'):
+            if not title.strip():
+                st.warning('Enter a concert title.')
+            elif not any(p.get('songs') for p in st.session_state.sets):
+                st.warning('Add at least one song to a set first.')
+            else:
+                history.append({'id': str(uuid4()), 'title': title.strip(),
+                                'date': performed.isoformat(), 'venue': venue.strip(),
+                                'notes': notes, 'sets': history_snapshots(songs,st.session_state.sets)})
+                changed()
+                st.success('Saved to workspace history. Save the shared workspace or download a JSON backup.')
+                st.rerun()
+    if not history:
+        st.info('No historical concerts yet. Save your first setlist above.')
+        return
+    options=sorted(range(len(history)),key=lambda i:history[i].get('date',''),reverse=True)
+    chosen=st.selectbox('Previous concerts', options,
+                        format_func=lambda i:f"{history[i].get('date','')} · {history[i].get('title','Concert')}")
+    concert=history[chosen]
+    st.caption(f"{concert.get('venue','')} · {len(concert.get('sets',[]))} sets")
+    past_titles=[e.get('title','') for p in concert.get('sets',[]) for e in p.get('songs',[])]
+    st.write(' → '.join(past_titles) if past_titles else 'No songs stored')
+    if st.button('Use this concert as editable setlist'):
+        new_sets=[]
+        missing=[]
+        for part in concert.get('sets',[]):
+            indices=[]
+            for entry in part.get('songs',[]):
+                idx=resolve_historical_song(entry,songs)
+                if idx is None:
+                    missing.append(entry.get('title','Unknown'))
+                else:
+                    indices.append(idx)
+            new_sets.append({'name': part.get('name','Set'),
+                             'songs': indices,
+                             'duration': part.get('duration',40),
+                             'buffer': part.get('buffer',20),
+                             'covers': part.get('covers',2),
+                             'start':part.get('start','Energetic'),
+                             'end':part.get('end','Energetic')})
+        st.session_state.sets=new_sets
+        st.session_state.pop('history_compare',None)
+        changed()
+        if missing:
+            st.warning('Some songs were not found in your current repertoire: '+', '.join(missing))
+        st.rerun()
+    if len(history)>=2:
+        other=st.selectbox('Compare with', [i for i in options if i!=chosen],
+                           format_func=lambda i:f"{history[i].get('date','')} · {history[i].get('title','Concert')}")
+        def ids(concert):
+            return {str(e.get('song_id') or e.get('title','').strip().casefold())
+                    for p in concert.get('sets',[]) for e in p.get('songs',[])}
+        first,second=ids(concert),ids(history[other])
+        c1,c2,c3=st.columns(3)
+        c1.metric('Songs in both',len(first & second))
+        c2.metric('Only selected concert',len(first-second))
+        c3.metric('Only comparison concert',len(second-first))
+
+
 def render():
     st.title('🎤 Setlist planner')
-    st.caption('Create a timed show, control covers and the mood arc, then move songs manually. Save the plan as JSON for later use.')
+    st.caption('Create a timed show, control covers and moods, reorder songs, and save past concerts.')
     songs=st.session_state.songs
+    for plan in st.session_state.get('sets',[]):
+        original=plan.get('songs',[])
+        plan['songs']=[i for i in original if isinstance(i,int) and 0<=i<len(songs)]
+        if plan['songs'] != original: changed()
     if 'sets' not in st.session_state: st.session_state.sets=[]
     if 'occasion_presets' not in st.session_state: st.session_state.occasion_presets={}
     if 'active_occasion' not in st.session_state: st.session_state.active_occasion='Custom'
@@ -33,7 +145,8 @@ def render():
                 s['mood']=row['Mood']
                 s['occasions']=[v.strip() for v in str(row.get('Occasions') or '').split(',') if v.strip()]
                 s['styles']=[v.strip() for v in str(row.get('Styles') or '').split(',') if v.strip()]
-            st.success('Song metadata saved in this session. Download JSON to keep it.')
+            changed()
+            st.success('Song metadata saved. Save the shared workspace or download JSON.')
             st.rerun()
     st.subheader('2 · Occasion and style restrictions')
     st.caption('Give each repertoire entry tags in Song metadata above. A song can be both a Cover and Christmas, and have multiple styles (for example Bluegrass, Folk).')
@@ -61,9 +174,10 @@ def render():
         else:
             presets[new_name.strip()]={'occasion_tags':selected_tags,'xmas_rule':christmas,'style_rule':style_rule,'style_tags':style_tags,'bg_share':min_bluegrass}
             st.session_state.active_occasion=new_name.strip()
-            st.success('Occasion preset saved in this session. Download the project JSON to keep it.')
+            changed()
+            st.success('Occasion preset saved. Save the shared workspace or download JSON.')
     if active!='Custom' and st.button('Delete this occasion preset'):
-        presets.pop(active,None); st.session_state.active_occasion='Custom';st.rerun()
+        presets.pop(active,None); st.session_state.active_occasion='Custom';changed();changed();st.rerun()
 
     def eligible_song(song):
         occasions={v.casefold() for v in song.get('occasions',[])}
@@ -79,9 +193,11 @@ def render():
     st.caption(f'{len(eligible)} of {len(songs)} repertoire entries match these restrictions; only entries with known durations are automatically scheduled.')
     st.subheader('3 · Build your sets')
     n=st.number_input('Number of sets',1,8,max(1,len(st.session_state.sets) or 2),step=1)
+    if n != len(st.session_state.sets): changed()
     while len(st.session_state.sets)<n: st.session_state.sets.append({'name':f'Set {len(st.session_state.sets)+1}','songs':[],'duration':40,'buffer':20,'covers':2,'start':'Energetic','end':'Energetic'})
     st.session_state.sets=st.session_state.sets[:n]
     for si,plan in enumerate(st.session_state.sets):
+        prior_settings={k:plan.get(k) for k in ('name','duration','buffer','covers','start','end')}
         with st.container(border=True):
             st.markdown(f'### Set {si+1}')
             plan['name']=st.text_input('Set name',plan['name'],key=f'setname{si}')
@@ -92,10 +208,12 @@ def render():
             a,b=st.columns(2)
             plan['start']=a.selectbox('Opening mood',MOODS,index=MOODS.index(plan['start']),key=f'start{si}')
             plan['end']=b.selectbox('Ending mood',MOODS,index=MOODS.index(plan['end']),key=f'end{si}')
+            if any(plan.get(k)!=v for k,v in prior_settings.items()):
+                changed()
             if st.button('🎲 Generate / reshuffle draft',key=f'generate{si}'):
                 used=[k for other in st.session_state.sets[:si] for k in other['songs']]
                 plan['songs']=generate_set(songs,plan['duration'],plan['buffer'],plan['covers'],plan['start'],plan['end'],used=used,eligible=eligible,min_bluegrass_fraction=min_bluegrass/100)
-                st.rerun()
+                changed();changed();st.rerun()
             if not any(seconds(s) for s in songs):st.info('Enter song durations in section 1 to enable automatic planning.')
             if plan['songs']:
                 stats=calculate(songs,plan['songs'],plan['buffer'])
@@ -112,17 +230,17 @@ def render():
                     col[1].write(f"**{song['title']}** · {song.get('vocalist','')} · {song.get('mood','')} · {song.get('origin','Cover')}")
                     col[2].write(clock(seconds(song)))
                     if col[3].button('↑',key=f'up{si}_{pos}',disabled=pos==0):
-                        plan['songs'][pos-1],plan['songs'][pos]=plan['songs'][pos],plan['songs'][pos-1];st.rerun()
+                        plan['songs'][pos-1],plan['songs'][pos]=plan['songs'][pos],plan['songs'][pos-1];changed();st.rerun()
                     if col[4].button('↓',key=f'dn{si}_{pos}',disabled=pos==len(plan['songs'])-1):
-                        plan['songs'][pos+1],plan['songs'][pos]=plan['songs'][pos],plan['songs'][pos+1];st.rerun()
+                        plan['songs'][pos+1],plan['songs'][pos]=plan['songs'][pos],plan['songs'][pos+1];changed();st.rerun()
                     if col[5].button('✕',key=f'rm{si}_{pos}'):
-                        plan['songs'].pop(pos);st.rerun()
+                        plan['songs'].pop(pos);changed();st.rerun()
             chosen=set(plan['songs'])
             choices=[i for i,s in enumerate(songs) if i not in chosen and i in eligible]
             if choices:
                 selected=st.selectbox('Add a song manually',options=choices,format_func=lambda i:f"{songs[i]['title']} — {clock(seconds(songs[i]))}",key=f'addchoice{si}')
                 if st.button('Add to this set',key=f'add{si}'):
-                    plan['songs'].append(selected);st.rerun()
+                    plan['songs'].append(selected);changed();st.rerun()
     st.subheader('4 · Export setlist / order the Songbook')
     all_indices=[i for plan in st.session_state.sets for i in plan['songs']]
     st.caption('Word Songbook export follows the exact set order above. A song played twice is included twice. Songs not on the setlist are omitted.')
@@ -139,5 +257,6 @@ def render():
                 s=songs[i];rows.append({'Set':p['name'],'Order':j,'Title':s['title'],'Duration':clock(seconds(s)),'Origin':s.get('origin','Cover'),'Vocalist':s.get('vocalist',''),'Mood':s.get('mood',''),'Occasions':', '.join(s.get('occasions',[]))})
         output=io.StringIO();w=csv.DictWriter(output,fieldnames=list(rows[0]));w.writeheader();w.writerows(rows)
         st.download_button('📋 Export setlist CSV',output.getvalue().encode('utf-8-sig'),file_name='setlist.csv',mime='text/csv')
-    state={'songs':songs,'sets':st.session_state.sets,'occasion_presets':st.session_state.occasion_presets}
+    history_panel(songs)
+    state={'songs':songs,'sets':st.session_state.sets,'occasion_presets':st.session_state.occasion_presets,'setlist_history':st.session_state.get('setlist_history',[])}
     st.download_button('💾 Save songs + setlists as JSON',json.dumps(state,ensure_ascii=False,indent=2),file_name='bluegrass_project.json',mime='application/json')

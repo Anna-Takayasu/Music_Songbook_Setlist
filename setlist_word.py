@@ -19,7 +19,8 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 BLACK = RGBColor(0, 0, 0)
 GREEN = RGBColor(0, 128, 0)
 RED = RGBColor(192, 0, 0)
-
+# Update this whenever you modify the Word exporter
+SETLIST_WORD_VERSION = "2026-12-07 v2 — Duration totals enabled"
 
 def song_text_color(song, event_tags=None):
     """Determine the song's text color."""

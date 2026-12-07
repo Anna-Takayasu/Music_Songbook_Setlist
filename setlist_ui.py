@@ -118,6 +118,7 @@ def history_panel(songs):
 
 def render():
     st.title('🎤 Setlist planner')
+    st.error("VERSION TEST 1207 — UPDATED SETLIST UI")
     st.caption('Create a timed show, control covers and moods, reorder songs, and save past concerts.')
     songs=st.session_state.songs
     for plan in st.session_state.get('sets',[]):

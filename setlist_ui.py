@@ -3,6 +3,7 @@ from datetime import date
 from uuid import uuid4
 import streamlit as st
 from setlist_engine import generate_set,calculate,clock,seconds
+from setlist_constraints import generate_constrained_set
 from songbook import export_docx
 from setlist_word import export_setlist_word
 
@@ -191,6 +192,16 @@ def render():
         return True
     eligible=[j for j,entry in enumerate(songs) if eligible_song(entry)]
     st.caption(f'{len(eligible)} of {len(songs)} repertoire entries match these restrictions; only entries with known durations are automatically scheduled.')
+    st.subheader('3 · Choose a starting point and must-include songs')
+    st.caption('Start from a saved concert or create a fresh list. Mark base songs Keep / Optional / Remove; Must include works even without a base.')
+    previous=st.session_state.setdefault('setlist_history', [])
+    base_choices=['Start fresh', 'Use current draft'] + [f"History {i+1}: {c.get('title','Concert')} ({c.get('date','date unknown')})" for i,c in enumerate(previous)]
+    base_choice=st.selectbox('Starting point', base_choices, key='planning_base_choice')
+    base_history=None
+    if base_choice.startswith('History '):
+        try: base_history=previous[int(base_choice.split(':',1)[0].split()[1])-1]
+        except (ValueError, IndexError): base_history=None
+    st.caption('Required song selections override occasion restrictions and are never silently discarded. Unknown durations may cause inaccurate timing.')
     st.subheader('3 · Build your sets')
     n=st.number_input('Number of sets',1,8,max(1,len(st.session_state.sets) or 2),step=1)
     if n != len(st.session_state.sets): changed()
@@ -210,10 +221,51 @@ def render():
             plan['end']=b.selectbox('Ending mood',MOODS,index=MOODS.index(plan['end']),key=f'end{si}')
             if any(plan.get(k)!=v for k,v in prior_settings.items()):
                 changed()
+            # A previous concert contributes an optional/keep/remove decision for each song.
+            if base_choice == 'Use current draft':
+                base_indices=list(plan.get('songs', []))
+            elif base_history and si < len(base_history.get('sets', [])):
+                base_indices=[]
+                for entry in base_history['sets'][si].get('songs', []):
+                    idx=resolve_historical_song(entry,songs)
+                    if idx is not None and idx not in base_indices:
+                        base_indices.append(idx)
+            else:
+                base_indices=[]
+            required_base=[]
+            optional_base=[]
+            removed_base=[]
+            if base_indices:
+                import pandas as pd
+                base_id=f"base_decisions_{si}_{base_choice}"
+                # Preserve the user's choices across reruns while this base is selected.
+                default_rows=[{'Song index':idx, 'Song':songs[idx]['title'], 'Decision':'Optional'} for idx in base_indices]
+                base_grid=st.data_editor(pd.DataFrame(default_rows),key=base_id,hide_index=True,
+                    disabled=['Song index','Song'],use_container_width=True,
+                    column_config={'Decision':st.column_config.SelectboxColumn('Decision',options=['Keep','Optional','Remove'],required=True)})
+                for entry in base_grid.to_dict('records'):
+                    idx=int(entry['Song index'])
+                    selection=entry.get('Decision','Optional')
+                    if selection=='Keep': required_base.append(idx)
+                    elif selection=='Remove': removed_base.append(idx)
+                    else: optional_base.append(idx)
+            must_include=st.multiselect('Must include in this set (also works without a base)',
+                options=list(range(len(songs))),format_func=lambda i:songs[i]['title'],
+                key=f'must_include_{si}',help='These songs are kept even when the automatic generator would normally exclude them.')
+            required=list(dict.fromkeys(required_base+must_include))
+            if required:
+                st.caption('Required: '+', '.join(songs[i]['title'] for i in required))
             if st.button('🎲 Generate / reshuffle draft',key=f'generate{si}'):
                 used=[k for other in st.session_state.sets[:si] for k in other['songs']]
-                plan['songs']=generate_set(songs,plan['duration'],plan['buffer'],plan['covers'],plan['start'],plan['end'],used=used,eligible=eligible,min_bluegrass_fraction=min_bluegrass/100)
-                changed();changed();st.rerun()
+                generated,warnings=generate_constrained_set(
+                    songs,plan['duration'],plan['buffer'],plan['covers'],plan['start'],plan['end'],
+                    used=used,eligible=eligible,required=required,preferred=optional_base,
+                    excluded=removed_base,min_bluegrass_fraction=min_bluegrass/100)
+                plan['songs']=generated
+                st.session_state[f'planning_warnings_{si}']=warnings
+                changed();st.rerun()
+            for warning in st.session_state.get(f'planning_warnings_{si}',[]):
+                st.warning(warning)
             if not any(seconds(s) for s in songs):st.info('Enter song durations in section 1 to enable automatic planning.')
             if plan['songs']:
                 stats=calculate(songs,plan['songs'],plan['buffer'])

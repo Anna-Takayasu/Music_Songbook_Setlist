@@ -5,7 +5,9 @@ import streamlit as st
 from setlist_engine import generate_set,calculate,clock,seconds
 from setlist_constraints import generate_constrained_set, preserve_previous_order
 from songbook import export_docx
-from setlist_word import export_setlist_word
+
+from setlist_word import export_setlist_word, SETLIST_WORD_VERSION
+
 
 MOODS=['Calm','Gentle','Medium','Energetic','High energy']
 
@@ -340,6 +342,9 @@ def render():
                 if st.button('Add to this set',key=f'add{si}'):
                     plan['songs'].append(selected);changed();st.rerun()
     st.subheader('4 · Export setlist / order the Songbook')
+    st.success(
+        f"✅ Word exporter loaded: {SETLIST_WORD_VERSION}"
+    )
     st.caption('Setlist print version: 2026-12-07 · optional numbering enabled')
     all_indices=[i for plan in st.session_state.sets for i in plan['songs']]
     st.caption('Word Songbook export follows the exact set order above. A song played twice is included twice. Songs not on the setlist are omitted.')
